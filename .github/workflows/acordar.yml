@@ -1,0 +1,56 @@
+# O SGC (sgc-embratur.replit.app) é publicado no Replit Autoscale, que dorme
+# quando ninguém acessa, e dormindo ele não envia os e-mails do dia. Este
+# agendamento acessa a API no horário do envio e mais algumas vezes ao dia,
+# para o sistema repetir o que tiver falhado.
+#
+# Fica num repositório público porque repositório público não gasta a cota de
+# minutos de Actions da organização. Só acessa /api/healthz, que é público:
+# não usa senha nem secret.
+name: Acordar o SGC
+
+on:
+  schedule:
+    # Em UTC: 08:03, 08:37, 12:07 e 17:07 de Brasília. O segundo horário cobre
+    # o primeiro, porque o GitHub às vezes atrasa ou pula um agendamento.
+    - cron: "3 11 * * *"
+    - cron: "37 11 * * *"
+    - cron: "7 15 * * *"
+    - cron: "7 20 * * *"
+    # Dia 1 de cada mês: mantém este agendamento ligado (ver o job abaixo).
+    - cron: "0 12 1 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  acordar:
+    if: github.event.schedule != '0 12 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Acessar a API
+        env:
+          URL: https://sgc-embratur.replit.app/api/healthz
+        run: |
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors --max-time 60 "$URL"
+          # A verificação do envio roda a cada minuto e só com a instância
+          # acordada: os acessos seguintes mantêm ela de pé enquanto envia.
+          for _ in 1 2 3 4 5; do
+            sleep 15
+            curl -fsS --retry 2 --retry-all-errors --max-time 60 -o /dev/null "$URL"
+          done
+
+  # Em repositório público, o GitHub desliga os agendamentos depois de 60 dias
+  # sem atividade no repositório. Religar o workflow pela API todo mês zera
+  # essa contagem.
+  manter-ativo:
+    if: github.event.schedule == '0 12 1 * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Religar este workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/acordar.yml/enable"
